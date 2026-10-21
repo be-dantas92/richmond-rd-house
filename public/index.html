@@ -784,6 +784,28 @@ function vMe() {
   ${admin}
   <p><button class="btn alt block" data-a="signout">Sign out</button></p>`;
 }
+// Admin: send a reminder now. It goes out with the same wording as the automatic ones.
+const REMIND_KINDS = { clean: 'Cleaning', bins: 'Bins', payment: 'Payment', inspection: 'Inspection', custom: 'Your own message' };
+let REMIND = { kind: 'clean', to: null };
+function remindDefaults(kind) {
+  const ws = weekStartOf(S.today), others = S.users.map(u => u.id).filter(u => u !== S.me);
+  if (kind === 'clean') return Object.values(S.rosters).filter(r => { const c = cleanRec(r.id, ws); return !c || !['submitted', 'approved'].includes(c.status); }).map(r => assignee(r, ws)).filter(Boolean);
+  if (kind === 'bins') return [assignee(S.rosters.house, ws)].filter(Boolean);
+  if (kind === 'payment') return others.filter(u => S.payments.defs.some(d => d.active && d.users.includes(u) && occurrences(d, addDays(S.today, -60), addDays(S.today, 7)).some(due => !S.payments.paid[`${d.id}:${due}:${u}`])));
+  return others;
+}
+function remindCard() {
+  const k = REMIND.kind, to = REMIND.to || remindDefaults(k);
+  const hint = { clean: 'Goes to whoever is on a clean this week that is not submitted yet.', bins: 'Monday: bins out tonight. Tuesday: bring them back in.', payment: 'Uses the next unpaid amount for each person: overdue, due today, tomorrow or this week.', inspection: 'Uses the next inspection (or the next date) from Notices.', custom: 'Sent exactly as you write it.' }[k];
+  return `<div class="card" id="remind"><h3>Send a reminder now</h3>
+    <p class="small muted" style="margin-top:0">Arrives like the automatic reminders. Your name is not on it.</p>
+    <label class="f">Reminder</label><select id="rk">${Object.entries(REMIND_KINDS).map(([id, n]) => `<option value="${id}" ${id === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <p class="small muted">${hint}</p>
+    ${k === 'custom' ? `<label class="f">Title</label><input type="text" id="rt" maxlength="80" placeholder="House reminder">
+      <label class="f">Message</label><textarea id="rx" maxlength="500" placeholder="For example: please take your shoes off the stairs"></textarea>` : ''}
+    <label class="f">Send to</label><div class="row" style="flex-wrap:wrap;gap:14px">${S.users.map(u => `<label class="row small"><input type="checkbox" class="rto" value="${u.id}" ${to.includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</div>
+    <p style="margin-bottom:0"><button class="btn block" data-a="remind-send">Send now</button></p></div>`;
+}
 function vAdmin() {
   const rosterForm = r => `<div class="card"><h3>${esc(r.name)}</h3>
     <p class="small muted">The order repeats every ${r.members.length} weeks. The first person is on the week of the start date.</p>
@@ -794,6 +816,7 @@ function vAdmin() {
     <p style="margin-bottom:0"><button class="btn block" data-a="roster-save" data-r="${r.id}">Save ${esc(r.name.toLowerCase())} roster</button></p></div>`;
   return `
   <h2>House setup (Bernard)</h2>
+  ${remindCard()}
   ${Object.values(S.rosters).map(rosterForm).join('')}
   <div class="card"><h3>Reset someone's PIN</h3>
     <label class="f">Person</label><select id="apu">${S.users.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>
@@ -911,6 +934,14 @@ document.addEventListener('click', async e => {
     case 'test': await act('notify.test', {}, 'Test sent.'); break;
     case 'copy-topic': try { await navigator.clipboard.writeText(S.myTopic); toast('Copied.'); } catch { toast(S.myTopic); } break;
     case 'pin': await act('pin.change', { old: val('pold'), pin: val('pnew') }, 'PIN changed.'); break;
+    case 'remind-send': {
+      const to = [...document.querySelectorAll('.rto:checked')].map(i => i.value);
+      if (!to.length) { toast('Pick who gets the reminder.'); break; }
+      if (REMIND.kind === 'custom' && !val('rx')) { toast('Write the message.'); break; }
+      await act('admin.remind', { kind: REMIND.kind, to, title: val('rt'), text: val('rx') });
+      if (S.result?.sent) { toast(`Sent to ${[...new Set(S.result.sent)].map(nameOf).join(', ')}.`); REMIND = { kind: REMIND.kind, to: null }; delete S.result; }
+      break;
+    }
     case 'admin-pin': await act('admin.pin', { user: val('apu'), pin: val('apn') }, 'PIN reset.'); break;
     case 'roster-save': {
       const members = [...document.querySelectorAll(`[data-rm="${D.r}"]`)].map(s => s.value);
@@ -921,6 +952,8 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'rk') { REMIND = { kind: e.target.value, to: null }; const c = $('#remind'); if (c) c.outerHTML = remindCard(); return; }
+  if (e.target.classList.contains('rto')) { REMIND.to = [...document.querySelectorAll('.rto:checked')].map(i => i.value); return; }
   if (e.target.matches('[data-a="ph-add"]') && e.target.files.length) {
     const files = [...e.target.files]; e.target.value = '';
     compressAll(files).then(addAreaPhotos);

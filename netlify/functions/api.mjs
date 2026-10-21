@@ -1,6 +1,6 @@
 import {
   USERS, USER_IDS, nameOf, isAdmin, REQUIRED_APPROVALS,
-  load, save, photoStore, todayBne, addDays, weekStartOf, assignee, dow,
+  load, save, photoStore, todayBne, addDays, daysBetween, weekStartOf, assignee, dow, occurrences,
   signToken, verifyToken, hashPin, checkPin, newTopic, uid, notify,
 } from '../../lib/core.mjs';
 
@@ -53,6 +53,68 @@ async function buildState(me) {
   };
 }
 
+// ---------------- manual reminder texts ----------------
+const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const NOTHING = {
+  clean: 'Nobody you picked has a clean still to do this week.',
+  payment: 'Nobody you picked has a payment outstanding.',
+  inspection: 'There is no inspection or date coming up. Add it in Notices first.',
+  custom: 'Write the message.',
+};
+async function buildReminders(kind, to, a) {
+  const today = todayBne(), wd = dow(today), ws = weekStartOf(today);
+  const out = [];
+  if (kind === 'clean') {
+    const [rosters, cleanings] = await Promise.all([load('rosters', {}), load('cleanings', {})]);
+    for (const r of Object.values(rosters)) {
+      const who = assignee(r, ws);
+      const c = cleanings[`${r.id}:${ws}`];
+      if (!who || (c && ['submitted', 'approved'].includes(c.status))) continue;
+      for (const u of to) {
+        if (u === who) {
+          if (c?.status === 'rejected') { out.push({ to: u, title: 'Clean needs another look', body: `Your ${r.name.toLowerCase()} was sent back: ${c.rejection?.reason || 'please check the app'}. Fix it and submit again.`, tags: 'warning' }); continue; }
+          const left = 3 - wd;
+          out.push(left >= 0
+            ? { to: u, title: `${r.name}: your week`, body: left > 0 ? `Your ${r.name.toLowerCase()} is due by Wednesday. ${left} day${left > 1 ? 's' : ''} left after today.` : `Today is the last day for your ${r.name.toLowerCase()}. Take the photos and submit in the app.`, tags: left > 0 ? 'broom' : 'rotating_light' }
+            : { to: u, title: `${r.name} not done`, body: `Your ${r.name.toLowerCase()} for this week is overdue. Do it as soon as you can, then take the photos and submit in the app.`, tags: 'warning' });
+        }
+      }
+    }
+  } else if (kind === 'bins') {
+    const back = wd === 2;
+    for (const u of to) out.push(back
+      ? { to: u, title: 'Bring the bins back in', body: 'Bins come back from the kerb today.', tags: 'wastebasket' }
+      : { to: u, title: wd === 1 ? 'Bins out tonight: your turn' : 'Bins out Monday night', body: wd === 1 ? 'Put the bins on the kerb, then open the app, take a photo and confirm.' : 'Bins go to the kerb on Monday night and come back in on Tuesday.', tags: 'wastebasket' });
+  } else if (kind === 'payment') {
+    const payments = await load('payments', { defs: [], paid: {} });
+    for (const u of to) {
+      for (const def of payments.defs.filter(d => d.active && d.users.includes(u))) {
+        const due = occurrences(def, addDays(today, -60), addDays(today, 7)).find(d => !payments.paid[`${def.id}:${d}:${u}`]);
+        if (!due) continue;
+        const d = daysBetween(today, due), amt = `$${Number(def.amount).toFixed(2)}`, payTo = def.payTo ? ' to ' + def.payTo : '';
+        out.push(d < 0 ? { to: u, title: `${def.title} overdue`, body: `${nameOf(u)}: ${amt} was due ${due} and is not marked as paid.`, tags: 'warning' }
+          : d === 0 ? { to: u, title: `${def.title} due today`, body: `${amt} due today${payTo}. Mark it as paid in the app.`, tags: 'moneybag' }
+          : d === 1 ? { to: u, title: `${def.title} due tomorrow`, body: `${amt} due ${due}${payTo}.`, tags: 'moneybag' }
+          : { to: u, title: `${def.title} due ${WEEKDAY[dow(due)]}`, body: `${amt} due ${due}${payTo}.`, tags: 'moneybag' });
+      }
+    }
+  } else if (kind === 'inspection') {
+    const events = (await load('events', [])).filter(e => e.date >= today).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
+    const e = events.find(x => x.kind === 'inspection') || events[0];
+    if (e) {
+      const d = daysBetween(today, e.date);
+      const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : d < 7 ? `on ${WEEKDAY[dow(e.date)]}` : `on ${e.date}`;
+      const extra = e.kind === 'inspection' ? ' Rooms and common areas need to be clean. Clause 11.5.' : '';
+      for (const u of to) out.push({ to: u, title: e.kind === 'inspection' ? `Inspection ${when}` : `${e.title} ${when}`,
+        body: `${e.title}, ${e.date}${e.time ? ' at ' + e.time : ''}.${extra}${e.note ? ' ' + e.note : ''}`, tags: 'calendar' });
+    }
+  } else if (kind === 'custom') {
+    const body = clean(a.text, 500), title = clean(a.title, 80) || 'House reminder';
+    if (body) for (const u of to) out.push({ to: u, title, body, tags: 'bell' });
+  } else fail(400, 'Unknown reminder.');
+  return out;
+}
+
 // ---------------- actions ----------------
 const actions = {
   async 'pin.change'(me, a) {
@@ -76,6 +138,18 @@ const actions = {
     const auth = await load('auth', {});
     auth[a.user] = { ...auth[a.user], ...hashPin(a.pin) };
     await save('auth', auth);
+  },
+
+  // ----- manual reminders (admin) -----
+  // Same wording and tags as the scheduled reminders, so they read exactly like the automatic ones.
+  async 'admin.remind'(me, a) {
+    need(isAdmin(me), 'Only Bernard can send reminders.');
+    const to = Array.isArray(a.to) ? [...new Set(a.to)].filter(u => USER_IDS.includes(u)) : [];
+    need(to.length, 'Pick who gets the reminder.');
+    const msgs = await buildReminders(a.kind, to, a);
+    need(msgs.length, NOTHING[a.kind] || 'Nothing to send.');
+    for (const m of msgs) await notify([m.to], m.title, m.body, m.tags);
+    return { sent: msgs.map(m => m.to) };
   },
 
   // ----- rosters -----
@@ -346,8 +420,8 @@ export default async (req) => {
       const b = await req.json();
       const fn = actions[b.type];
       need(fn, 'Unknown action.');
-      await fn(me, b);
-      return json(await buildState(me));
+      const extra = await fn(me, b);
+      return json({ ...(await buildState(me)), ...(extra ? { result: extra } : {}) });
     }
 
     fail(404, 'Not found.');
