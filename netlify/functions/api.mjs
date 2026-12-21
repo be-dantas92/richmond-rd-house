@@ -1,5 +1,5 @@
 import {
-  USERS, USER_IDS, nameOf, isAdmin, REQUIRED_APPROVALS,
+  USERS, USER_IDS, FORMER, migrateHousemates, nameOf, isAdmin, REQUIRED_APPROVALS,
   load, save, photoStore, todayBne, addDays, daysBetween, weekStartOf, assignee, dow, occurrences,
   signToken, verifyToken, hashPin, checkPin, newTopic, uid, notify,
 } from '../../lib/core.mjs';
@@ -40,7 +40,8 @@ async function buildState(me) {
     .sort((a, b) => b.weekStart.localeCompare(a.weekStart));
   return {
     me, today, requiredApprovals: REQUIRED_APPROVALS,
-    users: USERS.map(u => ({ ...u, notifications: !!auth[u.id]?.topic })),
+    users: USERS.map(u => ({ ...u, notifications: !!auth[u.id]?.topic, hasPin: !!auth[u.id]?.salt })),
+    former: FORMER.map(({ id, name }) => ({ id, name })),
     myTopic: auth[me]?.topic || null,
     ntfyServer: process.env.NTFY_SERVER || 'https://ntfy.sh',
     rosters, cleanings: recent,
@@ -366,6 +367,7 @@ export default async (req) => {
   const url = new URL(req.url);
   const route = url.pathname.replace(/^\/api\/?/, '');
   try {
+    await migrateHousemates();
     if (route === 'status') {
       const auth = await load('auth', null);
       return json({ ready: !!auth, users: USERS.map(({ id, name }) => ({ id, name })) });

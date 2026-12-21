@@ -284,7 +284,7 @@ function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
 }
-const nameOf = id => S?.users.find(u => u.id === id)?.name || STATUS?.users?.find(u => u.id === id)?.name || id;
+const nameOf = id => S?.users.find(u => u.id === id)?.name || S?.former?.find(u => u.id === id)?.name || STATUS?.users?.find(u => u.id === id)?.name || id;
 const isAdmin = () => !!S?.users.find(u => u.id === S.me)?.admin;
 const photoUrl = id => `/api/photo/${id}?t=${encodeURIComponent(TOKEN)}`;
 const cleanRec = (rid, ws) => S.cleanings.find(c => c.rosterId === rid && c.weekStart === ws);
@@ -751,7 +751,7 @@ function vMoney() {
     <label class="f">Repeats</label><select id="pevery">${Object.entries(everyL).map(([k, v]) => `<option value="${k}" ${String(e.everyDays ?? 14) === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label class="f">Pay to</label><input type="text" id="pto" value="${esc(e.payTo || '')}" placeholder="Bernard">
     <label class="f">Who pays</label>
-    <div class="row wrapflex">${S.users.map(u => `<label class="row small"><input type="checkbox" class="puser" value="${u.id}" ${(e.users || ['steeven', 'kevin', 'renan']).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</div>
+    <div class="row wrapflex">${S.users.map(u => `<label class="row small"><input type="checkbox" class="puser" value="${u.id}" ${(e.users || ['daniel', 'kevin', 'renan']).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</div>
     <p style="margin-bottom:0"><button class="btn block" data-a="pay-save" data-id="${e.id || ''}">${e.id ? 'Save changes' : 'Add payment'}</button></p>
     <p class="small muted">Each person is reminded the day before and on the day. If it is still not marked paid 2 days later, you and they are both told.</p>
   </details>`;
@@ -819,6 +819,7 @@ function vAdmin() {
   ${remindCard()}
   ${Object.values(S.rosters).map(rosterForm).join('')}
   <div class="card"><h3>Reset someone's PIN</h3>
+    ${S.users.filter(u => !u.hasPin).map(u => `<div class="tipbox" style="margin-top:0">${esc(u.name)} has no PIN yet and cannot sign in. Set one below.</div>`).join('')}
     <label class="f">Person</label><select id="apu">${S.users.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>
     <label class="f">New PIN</label><input type="password" inputmode="numeric" id="apn" class="pin" maxlength="8">
     <p style="margin-bottom:0"><button class="btn block" data-a="admin-pin">Reset PIN</button></p></div>`;

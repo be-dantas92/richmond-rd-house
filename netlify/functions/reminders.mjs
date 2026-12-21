@@ -1,13 +1,14 @@
 // Runs every 15 minutes. Works out Brisbane time and sends whatever is due at this hour.
 import {
   USER_IDS, nameOf, isAdmin, load, save, bneNow, ymd, addDays, daysBetween,
-  weekStartOf, assignee, occurrences, notify,
+  weekStartOf, assignee, occurrences, notify, migrateHousemates,
 } from '../../lib/core.mjs';
 
 const BIN_NAG_START = 19 * 60, BIN_NAG_END = 23 * 60 + 30, BIN_NAG_EVERY = 45; // Brisbane time, minutes
 const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export async function runReminders(now = new Date()) {
+  await migrateHousemates();
   const n = bneNow(now);
   const today = ymd(n), hour = n.getUTCHours(), wd = n.getUTCDay();
   const mins = hour * 60 + n.getUTCMinutes();
